@@ -1,0 +1,16 @@
+# dependencies
+node_modules/
+
+# local verification tooling (Playwright scripts, local MQTT-WS broker)
+verify/
+__pycache__/
+*.pyc
+
+# local unit-test harness (browser runner)
+test/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
