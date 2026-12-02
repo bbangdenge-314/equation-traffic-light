@@ -1,5 +1,5 @@
-/*! 수식 신호등 v1 — app.js
- *  화면·상태 머신·솔로/봇/온라인(1:1 출제 대결, 친구 레이스)
+/*! 수식 신호등 v2 — app.js
+ *  화면·상태 머신·솔로/봇(난이도 3단계)/온라인(1:1 출제 대결, 친구 레이스)
  */
 (function () {
   'use strict';
@@ -7,7 +7,7 @@
   var E = window.EQTL;
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
-  var VERSION = 'v1';
+  var VERSION = 'v2';
 
   /* ═══════════════════════════ 상태 ═══════════════════════════ */
   var G = {
@@ -38,6 +38,26 @@
   var lastTickRendered = -1;
 
   var STORE_KEY = 'eqtl_v1';
+
+  /* ═══════════════════════════ AI 난이도 ═══════════════════════════ */
+  var DIFFS = {
+    easy: {
+      id: 'easy', name: '쉬움', ico: '🌱',
+      gap: [18000, 26000], turns: [9, 13],
+      desc: '봇이 18~26초에 한 번 추리 · 정답까지 9~13턴 — 천천히 추리할 수 있습니다'
+    },
+    normal: {
+      id: 'normal', name: '보통', ico: '⚖️',
+      gap: [13000, 19000], turns: [6, 9],
+      desc: '봇이 13~19초에 한 번 추리 · 정답까지 6~9턴 — 적당한 긴장감'
+    },
+    hard: {
+      id: 'hard', name: '어려움', ico: '🔥',
+      gap: [7500, 12500], turns: [4, 7],
+      desc: '봇이 7.5~12.5초에 한 번 추리 · 정답까지 4~7턴 — 기존 난이도'
+    }
+  };
+  function diffPick(key) { return DIFFS[key] || DIFFS[G.botDiff] || DIFFS.normal; }
 
   function store() {
     try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{}'); } catch (e) { return {}; }
@@ -277,28 +297,35 @@
     toast('9칸 등식을 추리해 보세요');
   }
 
-  function startBot() {
+  function startBot(diffKey) {
+    var d = diffPick(diffKey);
+    var s = store();
+    if (s.diff !== d.id) { s.diff = d.id; saveStore(s); }
     resetGame('bot');
+    G.botDiff = d.id;
     G.answer = E.generate(Math.random);
     G.phase = 'guess';
     G.startedAt = Date.now();
     G.bot = {
+      diff: d.id,
+      diffName: d.name,
       attempts: 0,
-      plan: 4 + Math.floor(Math.random() * 4),
+      plan: d.turns[0] + Math.floor(Math.random() * (d.turns[1] - d.turns[0] + 1)),
       pool: E.generateMany(200, Math.random),
       lastColors: null,
       history: [],
       timer: null
     };
     go('game');
-    toast('봇이 문제를 푸는 중…');
+    toast('AI 봇 · ' + d.name + ' 난이도로 시작합니다');
     scheduleBot();
   }
 
   function scheduleBot() {
     if (!G.bot) return;
     clearTimeout(G.bot.timer);
-    var delay = 7500 + Math.random() * 5000;
+    var d = DIFFS[G.bot.diff] || DIFFS.normal;
+    var delay = d.gap[0] + Math.random() * (d.gap[1] - d.gap[0]);
     G.bot.timer = setTimeout(botTurn, delay);
   }
 
@@ -332,8 +359,9 @@
       render();
       showResult({
         title: '패배',
-        sub: '봇이 ' + b.attempts + '번 만에 먼저 맞혔습니다',
-        rows: [{ label: '정답', value: G.answer }]
+        sub: '봇이 ' + b.attempts + '번 만에 먼저 맞혔습니다 · ' + b.diffName,
+        rows: [{ label: '정답', value: G.answer }],
+        bot: true
       });
       return;
     }
@@ -366,10 +394,14 @@
   function endLocal(win) {
     G.phase = 'over';
     var secs = Math.max(1, Math.round((Date.now() - G.startedAt) / 1000));
+    var isBot = G.mode === 'bot' && G.bot;
+    var sub = '시도 ' + G.attempts + '회 · ' + fmtClock(secs);
+    if (isBot) sub += ' · 봇 ' + G.bot.attempts + '회 · ' + G.bot.diffName;
     showResult({
       title: win ? '정답!' : '종료',
-      sub: '시도 ' + G.attempts + '회 · ' + fmtClock(secs),
-      rows: [{ label: '정답', value: G.answer }]
+      sub: sub,
+      rows: [{ label: '정답', value: G.answer }],
+      bot: !!isBot
     });
   }
 
@@ -949,7 +981,8 @@
     if (screenName === 'lobby') renderLobby();
     if (screenName !== 'game') { renderPad(); return; }
 
-    $('#gameModeBadge').textContent = currentModeName(G.mode);
+    $('#gameModeBadge').textContent = (G.mode === 'bot' && G.bot)
+      ? 'AI 봇 · ' + G.bot.diffName : currentModeName(G.mode);
     $('#gameTitle').textContent = R && R.code && G.mode !== 'solo' && G.mode !== 'bot'
       ? '방 ' + R.code : '수식 신호등';
 
@@ -1096,7 +1129,7 @@
       var b = G.bot;
       var lineb = document.createElement('div');
       lineb.className = 'opp-row';
-      lineb.innerHTML = '<span class="opp-name">🤖 AI 봇</span>' +
+      lineb.innerHTML = '<span class="opp-name">🤖 AI 봇 <em class="diffchip d-' + b.diff + '">' + b.diffName + '</em></span>' +
         '<span class="opp-stats">시도 ' + b.attempts + '회 · 색만 공개</span>';
       var rowsb = document.createElement('div');
       rowsb.className = 'opp-rows';
@@ -1169,8 +1202,12 @@
       d.innerHTML = '<div class="alabel">' + escapeHtml(r.label) + '</div><div class="aval">' + escapeHtml(r.value) + '</div>';
       box.appendChild(d);
     });
-    $('#btnResultAgain').textContent = opt.online ? '재경기 요청' : '한 번 더';
-    $('#btnResultLobby').classList.toggle('hidden', !opt.online);
+    var again = '한 번 더';
+    if (opt.online) again = '재경기 요청';
+    $('#btnResultAgain').textContent = again;
+    var alt = $('#btnResultLobby');
+    alt.textContent = opt.bot ? '난이도 변경' : '방으로';
+    alt.classList.toggle('hidden', !opt.online && !opt.bot);
     $('#resultModal').classList.remove('hidden');
   }
   function hideResult() { $('#resultModal').classList.add('hidden'); }
@@ -1178,9 +1215,18 @@
   /* ═══════════════════════════ 액션 ═══════════════════════════ */
   var pendingMode = null;
 
+  function openDiffSheet() {
+    var cur = (G.botDiff || (store().diff) || 'normal');
+    $$('#diffList .diff-card').forEach(function (c) {
+      c.classList.toggle('on', c.dataset.diff === cur);
+    });
+    $('#diffModal').classList.remove('hidden');
+  }
+  function closeDiffSheet() { $('#diffModal').classList.add('hidden'); }
+
   function openMode(mode) {
     if (mode === 'solo') { startSolo(); return; }
-    if (mode === 'bot') { startBot(); return; }
+    if (mode === 'bot') { openDiffSheet(); return; }
     pendingMode = mode;
     var fp = $('#fieldPlayers');
     if (fp) fp.classList.toggle('hidden', mode !== 'race');
@@ -1192,6 +1238,17 @@
       var card = ev.target.closest('.mode-card');
       if (!card) return;
       openMode(card.dataset.mode);
+    });
+    // AI 난이도 선택
+    $('#diffList').addEventListener('click', function (ev) {
+      var card = ev.target.closest('.diff-card');
+      if (!card) return;
+      closeDiffSheet();
+      startBot(card.dataset.diff);
+    });
+    $('#btnDiffClose').onclick = closeDiffSheet;
+    $('#diffModal').addEventListener('click', function (ev) {
+      if (ev.target === this) closeDiffSheet();
     });
     $('#btnRules').onclick = function () { $('#rulesModal').classList.remove('hidden'); };
     $('#btnRulesClose').onclick = function () { $('#rulesModal').classList.add('hidden'); };
@@ -1303,11 +1360,15 @@
     };
 
     $('#btnResultHome').onclick = function () { hideResult(); if (R) leaveRoom(false); resetGame(null); go('home'); };
-    $('#btnResultLobby').onclick = function () { hideResult(); go('lobby'); renderLobby(); };
+    $('#btnResultLobby').onclick = function () {
+      hideResult();
+      if (G.mode === 'bot') { resetGame(null); go('home'); openDiffSheet(); return; }
+      go('lobby'); renderLobby();
+    };
     $('#btnResultAgain').onclick = function () {
       hideResult();
       if (G.mode === 'solo') { startSolo(); return; }
-      if (G.mode === 'bot') { startBot(); return; }
+      if (G.mode === 'bot') { startBot(G.botDiff); return; }
       if (G.mode === 'duel' || G.mode === 'race') {
         if (R) {
           R.rematch[R.pid] = true;
@@ -1514,7 +1575,14 @@
       startOnline('duel');
       return;
     }
-    if (mode === 'solo' || mode === 'bot' || mode === 'duel' || mode === 'race') {
+    if (mode === 'bot') {
+      // URL로 바로 들어온 경우엔 난이도 시트 없이 선택값(없으면 보통)으로 시작
+      var dq = '';
+      try { dq = (new URLSearchParams(location.search).get('diff') || ''); } catch (e) {}
+      startBot(DIFFS[dq] ? dq : 'normal');
+      return;
+    }
+    if (mode === 'solo' || mode === 'duel' || mode === 'race') {
       openMode(mode);
       return;
     }
@@ -1534,6 +1602,9 @@
     get R() { return R; },
     startSolo: startSolo,
     startBot: startBot,
+    DIFFS: DIFFS,
+    botDiff: function () { return G.botDiff; },
+    openDiffSheet: openDiffSheet,
     openMode: openMode,
     go: go,
     screen: function () { return screenName; },
